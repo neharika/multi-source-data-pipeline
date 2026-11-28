@@ -16,6 +16,7 @@ The project demonstrates modular ETL development, efficient data extraction, dat
 - Implement data quality checks and pipeline monitoring.
 - Handle larger datasets through chunked extraction and batch loading.
 - Maintain customer history using Slowly Changing Dimension Type II (SCD Type II).
+- Implement incremental ingestion and downstream transformation processing.
 
 ## 3. Technology Stack
 
@@ -45,16 +46,21 @@ The project demonstrates modular ETL development, efficient data extraction, dat
 4. Transform customer records into a consolidated customer dimension.
 5. Build fact tables for orders and subscription events.
 6. Validate warehouse data quality and referential integrity.
+7. Reconcile source snapshots to detect inserted, updated, and deleted records.
+8. Capture changes for mapped source tables in a durable transformation queue.
+9. Process affected customer dimension and fact records selectively.
+10. Acknowledge transformation events only after successful processing.
 
 ### Target System
 
-Neon PostgreSQL warehouse with three logical schemas:
+Neon PostgreSQL warehouse with four logical schemas:
 
 | Schema | Purpose |
 |---|---|
 | `raw_ecom` | Raw E-commerce source tables |
 | `raw_saas` | Raw SaaS source tables |
 | `mart` | Transformed analytical dimension and fact tables |
+| `control` | Ingestion row state, watermarks, and downstream transformation queue |
 
 ## 5. Repository Structure
 
@@ -73,18 +79,41 @@ multi-source-data-pipeline/
 ├── src/
 │   ├── extract/
 │   ├── transform/
+│   │   ├── __init__.py
 │   │   ├── customers.py
 │   │   ├── facts.py
-│   │   └── saas_facts.py
+│   │   ├── saas_facts.py
+│   │   ├── incremental.py
+│   │   └── consumer.py
+│   ├── ingest/
+│   │   ├── __init__.py
+│   │   ├── cdc.py
+│   │   ├── loaders.py
+│   │   ├── reconciliation.py
+│   │   ├── watermark.py
+│   │   └── README.md
 │   ├── load/
 │   ├── db.py
 │   ├── monitoring.py
 │   └── main.py
+├── tests/
+│   ├── test_connections.py
+│   ├── test_loader.py
+│   ├── test_transformation_queue.py
+│   ├── test_incremental_consumer.py
+│   ├── test_incremental_customer_consumer.py
+│   ├── test_incremental_customer_scd2.py
+│   ├── test_incremental_customer_delete.py
+│   ├── test_incremental_ecom_delete.py
+│   ├── test_incremental_fact_orders.py
+│   ├── test_incremental_saas_consumer.py
+│   ├── test_incremental_saas_delete.py
+│   └── test_incremental_entrypoint.py
+├── findings/
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
 └── README.md
-├── test_connections.py
 ```
 
 ## 6. Warehouse Data Model
@@ -138,12 +167,14 @@ Contains SaaS subscription lifecycle events.
 
 ### Data Transformation
 
+The pipeline supports both full-refresh and incremental transformation workflows.
+
 **Customer Dimension**
 
 - Consolidates E-commerce customers and SaaS accounts.
 - Standardizes customer attributes.
 - Generates surrogate keys.
-- Implements incremental SCD Type II processing.
+- Implements SCD Type II processing.
 
 **Order Fact**
 
@@ -156,6 +187,37 @@ Contains SaaS subscription lifecycle events.
 - Transforms SaaS subscription events.
 - Associates events with historically valid customer dimension records.
 - Preserves unmatched events in the raw layer rather than assigning invalid customer keys.
+
+### Incremental Ingestion and Transformation
+
+**Incremental Ingestion**
+
+- Performs snapshot-based reconciliation across the 11 E-commerce and 6 SaaS source tables.
+- Uses row hashes to identify INSERT, UPDATE, and DELETE changes.
+- Maintains persistent row state and successful scan watermarks.
+- Uses keyset pagination to process large source tables.
+- Captures changes for mapped source tables in `control.transformation_changes`.
+
+**Incremental Transformations**
+
+- Processes queued changes through a dedicated transformation consumer.
+- Updates affected customer records using SCD Type II.
+- Selectively upserts or deletes affected E-commerce order facts.
+- Selectively upserts or deletes affected SaaS subscription event facts.
+- Reprocesses related facts when customer dimension versions change.
+- Acknowledges queue events only after successful transformation.
+- Retains failed events for subsequent retry.
+
+The downstream transformation queue currently captures changes from four source tables:
+
+- `ecom.customers`
+- `saas.accounts`
+- `ecom.orders`
+- `saas.subscription_events`
+
+The other source tables continue to participate in incremental ingestion and reconciliation but are not currently mapped to downstream mart transformations.
+
+**Implementation Note:** Incremental ingestion uses polling-based snapshot reconciliation rather than native database CDC. Source tables are scanned to identify changes because reliable update timestamps are not available across all source tables.
 
 ## 8. Setup Instructions
 
@@ -196,7 +258,7 @@ Configure credentials for:
 - SaaS source database
 - Neon target warehouse
 
-Configure TARGET_DB_SSLMODE=require for the Neon target warehouse, as specified in .env.example.
+Configure `TARGET_DB_SSLMODE=require` for the Neon target warehouse, as specified in `.env.example`.
 
 Never commit `.env` or database credentials to GitHub.
 
@@ -211,20 +273,24 @@ source venv/bin/activate
 ### 2. Verify database connections
 
 ```bash
-python test_connections.py
+python -m tests.test_connections
 ```
 
 The script checks connectivity to the E-commerce source, SaaS source, and target warehouse.
 
 ### 3. Execute the ETL pipeline
 
-From the project root:
+Run commands from the project root.
+
+**Full-refresh mode**
 
 ```bash
-python -m src.main
+python -m src.main --mode full-refresh
 ```
 
-The pipeline currently performs:
+Performs the full extraction, raw loading, validation, and warehouse transformation workflow.
+
+The full-refresh pipeline performs:
 
 1. Extraction of selected E-commerce and SaaS source tables.
 2. Loading into raw warehouse schemas using staging tables and batch insertion.
@@ -234,11 +300,33 @@ The pipeline currently performs:
 6. E-commerce order fact transformation and loading.
 7. SaaS subscription event fact transformation and loading.
 
-All three transformations are integrated into `src/main.py`. The SaaS subscription event transformation has also been independently executed and validated. However, the complete pipeline has not yet been rerun end-to-end following its final integration.
+**Incremental mode**
 
-**Important:** The current `main.py` execution performs a full refresh of the selected raw tables. Do not rerun the entire pipeline merely to retry a downstream transformation.
+```bash
+python -m src.main --mode incremental
+```
+
+Performs incremental source reconciliation followed by downstream incremental transformations.
+
+The incremental workflow:
+
+1. Scans E-commerce and SaaS source tables using keyset pagination.
+2. Detects inserted, updated, and deleted records through row-state reconciliation.
+3. Captures changes for mapped source tables in the transformation queue.
+4. Processes affected customer dimension records using SCD Type II.
+5. Updates or deletes affected E-commerce order facts.
+6. Updates or deletes affected SaaS subscription event facts.
+7. Marks successfully processed queue events as PROCESSED.
+
+Failed transformation events remain available for retry.
+
+**Important:** Incremental ingestion performs snapshot reconciliation across all 17 source tables. It should not be interpreted as scanning only recently modified source records.
+
+The full-refresh and incremental workflows serve different purposes. Use full-refresh for complete raw-layer and mart-layer rebuilding, and incremental mode for ongoing source reconciliation and selective downstream processing.
 
 ## 10. Current Warehouse Results
+
+The following figures represent the validated warehouse baseline from the initial pipeline population. Subsequent incremental ingestion and transformation runs may change these counts.
 
 The Neon warehouse has been populated and validated.
 
@@ -292,6 +380,16 @@ Raw-layer validation confirms source-to-target row-count equality. Mart-layer ch
 - E-commerce order fact transformation and loading.
 - SaaS subscription event transformation and loading.
 - Mart-layer integrity validation.
+- Snapshot-based incremental ingestion and row-state reconciliation.
+- Persistent ingestion watermarks and row-hash tracking.
+- Durable downstream transformation queue.
+- Incremental customer SCD Type II processing.
+- Incremental E-commerce order fact processing.
+- Incremental SaaS subscription event fact processing.
+- INSERT, UPDATE, and DELETE transformation handling.
+- Transformation failure tracking and retry support.
+- Incremental pipeline entrypoint integration.
+- Integration tests covering ingestion orchestration and downstream transformations.
 
 ### Remaining
 

@@ -5,7 +5,7 @@ from src.db import get_target_engine
 
 
 def initialize_watermark_store():
-    """Create the persistent watermark table if it does not exist."""
+    """Create persistent ingestion and transformation control tables."""
 
     engine = get_target_engine()
 
@@ -27,7 +27,41 @@ def initialize_watermark_store():
                 );
             """))
 
-        print("Watermark store initialized successfully.")
+            conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS control.transformation_changes (
+                    change_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                    source_schema TEXT NOT NULL,
+                    table_name TEXT NOT NULL,
+                    primary_key JSONB NOT NULL,
+                    change_type TEXT NOT NULL
+                        CHECK (
+                            change_type IN ('INSERT', 'UPDATE', 'DELETE')
+                        ),
+                    detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    processed_at TIMESTAMPTZ,
+                    processing_status TEXT NOT NULL DEFAULT 'PENDING'
+                        CHECK (
+                            processing_status IN (
+                                'PENDING',
+                                'PROCESSED',
+                                'FAILED'
+                            )
+                        ),
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT
+                );
+            """))
+
+            conn.execute(text("""
+                CREATE INDEX IF NOT EXISTS
+                    idx_transformation_changes_pending
+                ON control.transformation_changes (
+                    change_id
+                )
+                WHERE processing_status IN ('PENDING', 'FAILED');
+            """))
+
+        print("Ingestion and transformation control stores initialized successfully.")
 
     finally:
         engine.dispose()

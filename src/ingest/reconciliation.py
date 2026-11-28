@@ -192,22 +192,34 @@ def get_scan_marker():
         engine.dispose()
 
 
+
 def reconcile_deletions(source_schema, table_name, scan_started_at):
     """
     Remove target rows absent from a successfully completed
     full source scan.
+
+    Enqueue downstream DELETE events before removing raw records
+    and reconciliation state. All operations are atomic.
     """
 
     from src.config import ECOM_PRIMARY_KEYS, SAAS_PRIMARY_KEYS
 
     allowed_mappings = {
-    "ecom": ("raw_ecom", ECOM_PRIMARY_KEYS),
-    "saas": ("raw_saas", SAAS_PRIMARY_KEYS),
-    "test": (
-        "control",
-        {"ingestion_test_orders": ["order_id"]},
-    ),
-}
+        "ecom": ("raw_ecom", ECOM_PRIMARY_KEYS),
+        "saas": ("raw_saas", SAAS_PRIMARY_KEYS),
+        "test": (
+            "control",
+            {"ingestion_test_orders": ["order_id"]},
+        ),
+    }
+
+    # Source tables that feed downstream mart transformations.
+    transformation_tables = {
+        ("ecom", "customers"),
+        ("saas", "accounts"),
+        ("ecom", "orders"),
+        ("saas", "subscription_events"),
+    }
 
     if source_schema not in allowed_mappings:
         raise ValueError(f"Unsupported source schema: {source_schema}")
@@ -239,6 +251,41 @@ def reconcile_deletions(source_schema, table_name, scan_started_at):
 
         with engine.begin() as conn:
 
+            # ------------------------------------------
+            # 1. Enqueue DELETE events before state removal
+            # ------------------------------------------
+
+            if (source_schema, table_name) in transformation_tables:
+
+                conn.execute(
+                    text("""
+                        INSERT INTO control.transformation_changes (
+                            source_schema,
+                            table_name,
+                            primary_key,
+                            change_type
+                        )
+                        SELECT
+                            source_schema,
+                            table_name,
+                            primary_key,
+                            'DELETE'
+                        FROM control.ingestion_row_state
+                        WHERE source_schema = :source_schema
+                          AND table_name = :table_name
+                          AND last_seen_at < :scan_started_at;
+                    """),
+                    {
+                        "source_schema": source_schema,
+                        "table_name": table_name,
+                        "scan_started_at": scan_started_at,
+                    },
+                )
+
+            # ------------------------------------------
+            # 2. Delete raw records absent from the scan
+            # ------------------------------------------
+
             result = conn.execute(
                 text(f"""
                     DELETE FROM {quoted_schema}.{quoted_table} AS target
@@ -265,7 +312,10 @@ def reconcile_deletions(source_schema, table_name, scan_started_at):
 
             deleted_count = result.rowcount
 
-            # Remove stale state records after reconciliation.
+            # ------------------------------------------
+            # 3. Remove stale reconciliation state
+            # ------------------------------------------
+
             conn.execute(
                 text("""
                     DELETE FROM control.ingestion_row_state

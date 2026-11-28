@@ -1,9 +1,14 @@
 
+import argparse
+
 from src.extract.ecom_extract import extract_ecom_tables
 from src.extract.saas_extract import extract_saas_tables
 from src.load.loaders import load_chunks
 from src.monitoring import validate_row_counts, write_manifest
 from src.db import get_ecom_engine, get_saas_engine
+
+from src.ingest.cdc import run_incremental_ingestion
+from src.transform.consumer import run_incremental_transformations
 
 from src.transform.customers import (
     read_customer_sources,
@@ -23,8 +28,44 @@ from src.transform.saas_facts import (
     load_fact_subscription_events
 )
 
-def run_pipeline():
-    """Extract, load, and validate both source databases."""
+
+def run_pipeline(mode="full-refresh"):
+    """Run the pipeline using the selected ingestion mode."""
+
+    # --------------------------------------------------
+    # INCREMENTAL INGESTION MODE
+    # --------------------------------------------------
+
+    if mode == "incremental":
+
+        print("\n========== INCREMENTAL INGESTION MODE ==========\n")
+
+        # 1. Run incremental source ingestion.
+        ingestion_summary = run_incremental_ingestion()
+
+        print("\n========== INCREMENTAL INGESTION SUMMARY ==========\n")
+        print(ingestion_summary)
+
+        # 2. Run downstream incremental transformations.
+        print("\n========== INCREMENTAL TRANSFORMATION MODE ==========\n")
+
+        transformation_summary = run_incremental_transformations()
+
+        print("\n========== INCREMENTAL TRANSFORMATION SUMMARY ==========\n")
+        print(transformation_summary)
+
+        print("\nIncremental ingestion and transformations completed successfully.")
+
+        return {
+            "ingestion": ingestion_summary,
+            "transformations": transformation_summary
+        }
+
+    # --------------------------------------------------
+    # FULL REFRESH INGESTION MODE
+    # --------------------------------------------------
+
+    print("\n========== FULL REFRESH MODE ==========\n")
 
     print("\n========== E-COMMERCE DATA PIPELINE ==========\n")
 
@@ -130,7 +171,7 @@ def run_pipeline():
     # SAAS SUBSCRIPTION EVENT FACT TRANSFORMATION
     # --------------------------------------------------
 
-    print("\n========== SAAS SUBSCRIPTION EVENT TRANSFORMATION ==========\n")
+    print("\n========== SAAS SUBSCRIPTION EVENT FACT TRANSFORMATION ==========\n")
 
     events = prepare_subscription_events()
 
@@ -151,4 +192,18 @@ def run_pipeline():
 
 
 if __name__ == "__main__":
-    run_pipeline()
+
+    parser = argparse.ArgumentParser(
+        description="Multi-Source Data Pipeline"
+    )
+
+    parser.add_argument(
+        "--mode",
+        choices=["full-refresh", "incremental"],
+        default="full-refresh",
+        help="Select full-refresh or incremental ingestion."
+    )
+
+    args = parser.parse_args()
+
+    run_pipeline(mode=args.mode)

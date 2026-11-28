@@ -38,6 +38,7 @@ ECOM_PRIMARY_KEYS = {
     "order_status_history": ["order_id", "status", "changed_at"],
     "customers": ["customer_id"],
     "products": ["product_id"],
+    "product_variants": ["variant_id"],
     "payment_transactions": ["txn_id"],
     "shipments": ["shipment_id"],
     "sessions": ["session_id"],

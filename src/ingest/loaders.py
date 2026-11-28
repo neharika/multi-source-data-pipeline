@@ -14,6 +14,15 @@ from src.config import (
 from src.db import get_target_engine
 
 
+# Only source tables that currently feed downstream mart transformations.
+TRANSFORMATION_TABLES = {
+    ("ecom", "customers"),
+    ("saas", "accounts"),
+    ("ecom", "orders"),
+    ("saas", "subscription_events"),
+}
+
+
 def prepare_records(chunk):
     """
     Convert a DataFrame chunk into PostgreSQL-compatible records.
@@ -41,7 +50,8 @@ def upsert_chunk(
 ):
     """
     Classify incoming rows, upsert only inserts and updates,
-    and update reconciliation state atomically.
+    update reconciliation state, and enqueue downstream changes
+    atomically.
 
     Supported production mappings:
         ecom -> raw_ecom
@@ -363,8 +373,52 @@ def upsert_chunk(
                     template="(%s, %s, %s::jsonb, %s, NOW())",
                 )
 
+            # ------------------------------------------
+            # 5f. Enqueue downstream transformation changes
+            # ------------------------------------------
+
+            if (
+                source_schema,
+                table_name,
+            ) in TRANSFORMATION_TABLES:
+
+                change_rows = []
+
+                for change_type in ("INSERT", "UPDATE"):
+
+                    for key_token in classified[change_type]:
+
+                        change_rows.append((
+                            source_schema,
+                            table_name,
+                            key_token,
+                            change_type,
+                        ))
+
+                if change_rows:
+
+                    queue_query = """
+                        INSERT INTO control.transformation_changes (
+                            source_schema,
+                            table_name,
+                            primary_key,
+                            change_type
+                        )
+                        VALUES %s;
+                    """
+
+                    with raw_conn.cursor() as cursor:
+
+                        execute_values(
+                            cursor,
+                            queue_query,
+                            change_rows,
+                            page_size=LOAD_CHUNK_SIZE,
+                            template="(%s, %s, %s::jsonb, %s)",
+                        )
+
         # --------------------------------------------------
-        # 6. Return classification counts
+        # 6. Return classification counts after commit
         # --------------------------------------------------
 
         return {

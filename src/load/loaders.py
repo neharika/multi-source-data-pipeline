@@ -1,4 +1,4 @@
-from psycopg2.extras import execute_values
+from psycopg2.extras import Json, execute_values
 from sqlalchemy import Column, MetaData, Table, inspect, text
 
 from src.config import (
@@ -238,11 +238,15 @@ def load_chunks(chunks, target_schema, source_engine, source_schema):
                         0, len(clean_df), LOAD_CHUNK_SIZE
                     ):
 
-                        batch = list(
-                            clean_df.iloc[
+                        batch = [
+                            tuple(
+                                Json(value) if isinstance(value, dict) else value
+                                for value in row
+                            )
+                            for row in clean_df.iloc[
                                 start:start + LOAD_CHUNK_SIZE
                             ].itertuples(index=False, name=None)
-                        )
+                        ]
 
                         execute_values(
                             cursor,
