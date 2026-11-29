@@ -94,3 +94,8 @@ dbt/.user.yml
 dbt/target/
 dbt/dbt_packages/
 dbt/logs/
+
+
+# Airflow runtime files
+airflow_home/
+airflow_venv/
