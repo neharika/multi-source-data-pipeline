@@ -1,5 +1,6 @@
 from psycopg2.extras import Json, execute_values
 from sqlalchemy import Column, MetaData, Table, inspect, text
+from sqlalchemy import DateTime
 
 from src.config import (
     LOAD_CHUNK_SIZE,
@@ -174,6 +175,32 @@ def load_chunks(chunks, target_schema, source_engine, source_schema):
                     )
                     for column_info in source_columns
                 ]
+                columns = [
+                    Column(
+                        column_info["name"],
+                        column_info["type"],
+                        nullable=column_info["nullable"]
+                    )
+                    for column_info in source_columns
+                ]
+
+                # Add warehouse ingestion metadata to dbt source tables.
+                freshness_tables = {
+                    ("ecom", "customers"),
+                    ("ecom", "orders"),
+                    ("saas", "accounts"),
+                    ("saas", "subscription_events"),
+                }
+
+                if (source_schema, table_name) in freshness_tables:
+                    columns.append(
+                        Column(
+                            "ingested_at",
+                            DateTime(timezone=True),
+                            nullable=False,
+                            server_default=text("NOW()"),
+                        )
+                    )
 
                 staging_name = f"{table_name}__staging"
 

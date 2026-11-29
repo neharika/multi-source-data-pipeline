@@ -8,9 +8,17 @@ sources:
     tables:
       - name: customers
         description: "Raw E-commerce customer records."
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 24, period: hour}
+          error_after: {count: 48, period: hour}
 
       - name: orders
         description: "Raw E-commerce order records."
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 24, period: hour}
+          error_after: {count: 48, period: hour}
 
   - name: saas_raw
     description: "Raw SaaS data loaded by the Python ingestion pipeline."
@@ -18,9 +26,17 @@ sources:
     tables:
       - name: accounts
         description: "Raw SaaS account records."
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 24, period: hour}
+          error_after: {count: 48, period: hour}
 
       - name: subscription_events
         description: "Raw SaaS subscription event records."
+        loaded_at_field: ingested_at
+        freshness:
+          warn_after: {count: 24, period: hour}
+          error_after: {count: 48, period: hour}
 
   - name: mart
     description: "Operational marts maintained by the Python transformation pipeline."

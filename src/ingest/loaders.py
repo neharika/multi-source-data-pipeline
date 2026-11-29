@@ -3,6 +3,7 @@ import json
 
 from psycopg2.extras import execute_values
 from sqlalchemy import text
+from datetime import datetime, timezone
 
 from src.config import (
     LOAD_CHUNK_SIZE,
@@ -21,7 +22,13 @@ TRANSFORMATION_TABLES = {
     ("ecom", "orders"),
     ("saas", "subscription_events"),
 }
-
+FRESHNESS_TABLES = {
+    ("ecom", "customers"),
+    ("ecom", "orders"),
+    ("saas", "accounts"),
+    ("saas", "subscription_events"),
+    ("test", "ingestion_test_orders"),
+}
 
 def prepare_records(chunk):
     """
@@ -277,9 +284,14 @@ def upsert_chunk(
             quoted_schema = preparer.quote(target_schema)
             quoted_table = preparer.quote(table_name)
 
+            insert_columns = list(columns)
+
+            if (source_schema, table_name) in FRESHNESS_TABLES:
+                insert_columns.append("ingested_at")
+
             quoted_columns = ", ".join(
-                preparer.quote(column)
-                for column in columns
+            preparer.quote(column)
+            for column in insert_columns
             )
 
             quoted_keys = ", ".join(
@@ -294,11 +306,19 @@ def upsert_chunk(
 
             if update_columns:
 
-                update_clause = ", ".join(
+                update_assignments = [
                     f"{preparer.quote(column)} = "
                     f"EXCLUDED.{preparer.quote(column)}"
                     for column in update_columns
-                )
+                ]
+
+                if (source_schema, table_name) in FRESHNESS_TABLES:
+                    update_assignments.append(
+                        f"{preparer.quote('ingested_at')} = "
+                        "EXCLUDED.ingested_at"
+                    )
+
+                update_clause = ", ".join(update_assignments)
 
                 conflict_action = (
                     f"DO UPDATE SET {update_clause}"
@@ -332,6 +352,13 @@ def upsert_chunk(
                         batch = changed_records[
                             start:start + LOAD_CHUNK_SIZE
                         ]
+
+                        if (source_schema, table_name) in FRESHNESS_TABLES:
+                            ingested_at = datetime.now(timezone.utc)
+                            batch = [
+                                tuple(row) + (ingested_at,)
+                                for row in batch
+                            ]
 
                         execute_values(
                             cursor,

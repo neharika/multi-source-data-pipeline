@@ -1,3 +1,4 @@
+
 version: 2
 
 models:
@@ -39,19 +40,19 @@ models:
           - not_null
 
       - name: subtotal
-        data_type: numeric
+        data_type: numeric(12,2)
 
       - name: discount
-        data_type: numeric
+        data_type: numeric(12,2)
 
       - name: tax
-        data_type: numeric
+        data_type: numeric(12,2)
 
       - name: shipping_fee
-        data_type: numeric
+        data_type: numeric(12,2)
 
       - name: total
-        data_type: numeric
+        data_type: numeric(12,2)
 
   - name: fact_subscription_events
     description: "One row per unique SaaS subscription event, enriched with the customer surrogate key."
@@ -96,7 +97,7 @@ models:
         data_type: text
 
       - name: mrr_delta
-        data_type: numeric
+        data_type: numeric(12,2)
 
       - name: seats_delta
         data_type: integer

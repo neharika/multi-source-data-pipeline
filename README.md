@@ -4,7 +4,7 @@
 
 An end-to-end Python data engineering project that integrates data from two PostgreSQL source databases (E-commerce and SaaS) into a centralized PostgreSQL data warehouse hosted on Neon.
 
-The project demonstrates modular ETL development, efficient data extraction, data transformation, warehouse modelling, incremental loading, and data quality monitoring using Python, SQLAlchemy, Pandas, and PostgreSQL.
+The project demonstrates modular ETL development, efficient data extraction, warehouse modelling, incremental loading, SQL-based transformations, source freshness monitoring, and data quality validation using Python, SQLAlchemy, Pandas, PostgreSQL, and dbt.
 
 ## 2. Project Objectives
 
@@ -17,6 +17,8 @@ The project demonstrates modular ETL development, efficient data extraction, dat
 - Handle larger datasets through chunked extraction and batch loading.
 - Maintain customer history using Slowly Changing Dimension Type II (SCD Type II).
 - Implement incremental ingestion and downstream transformation processing.
+- Build an independent SQL transformation and testing layer using dbt.
+- Monitor source freshness and generate model documentation.
 
 ## 3. Technology Stack
 
@@ -29,6 +31,8 @@ The project demonstrates modular ETL development, efficient data extraction, dat
 | Pandas | Data extraction and transformation |
 | psycopg2 | PostgreSQL bulk loading |
 | python-dotenv | Environment variable management |
+| dbt Core | SQL-based data transformation, testing, and documentation |
+| dbt-postgres | dbt adapter for PostgreSQL |
 | Git & GitHub | Version control |
 
 ## 4. Architecture Overview
@@ -51,6 +55,27 @@ The project demonstrates modular ETL development, efficient data extraction, dat
 9. Process affected customer dimension and fact records selectively.
 10. Acknowledge transformation events only after successful processing.
 
+### dbt Transformation Layer
+
+dbt provides a separate SQL-based transformation and data quality layer on top of the raw warehouse and Python-managed customer dimension.
+
+The responsibilities are divided as follows:
+
+**Python**
+- Owns full-refresh and incremental ingestion.
+- Maintains customer history using SCD Type II.
+- Maintains the operational order and subscription event fact tables.
+- Handles incremental transformation orchestration.
+
+**dbt**
+- Standardizes raw E-commerce and SaaS data through staging models.
+- Builds independently materialized analytical fact tables.
+- Enriches facts using temporally valid customer dimension records.
+- Enforces model contracts and automated data quality tests.
+- Monitors source freshness and generates model documentation.
+
+The dbt models use separate output relations in the `mart` schema to avoid overwriting Python-managed operational tables.
+
 ### Target System
 
 Neon PostgreSQL warehouse with four logical schemas:
@@ -59,7 +84,7 @@ Neon PostgreSQL warehouse with four logical schemas:
 |---|---|
 | `raw_ecom` | Raw E-commerce source tables |
 | `raw_saas` | Raw SaaS source tables |
-| `mart` | Transformed analytical dimension and fact tables |
+| `mart` | Python-managed and dbt-managed analytical dimension and fact tables |
 | `control` | Ingestion row state, watermarks, and downstream transformation queue |
 
 ## 5. Repository Structure
@@ -76,6 +101,17 @@ multi-source-data-pipeline/
 │   └── target_schema.sql
 ├── warehouse/
 │   └── ddl/
+├── dbt/
+│   ├── models/
+│   │   ├── staging/
+│   │   └── marts/
+│   ├── tests/
+│   ├── snapshots/
+│   ├── macros/
+│   ├── seeds/
+│   ├── analyses/
+│   ├── dbt_project.yml
+│   └── sources.yml
 ├── src/
 │   ├── extract/
 │   ├── transform/
@@ -110,15 +146,19 @@ multi-source-data-pipeline/
 │   ├── test_incremental_saas_delete.py
 │   └── test_incremental_entrypoint.py
 ├── findings/
+│   ├── 04_dbt_transformation.md
+│   └── 04_dbt_build.log
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
 └── README.md
 ```
 
+Local dbt configuration (`dbt/profiles.yml`) and generated dbt artifacts under `dbt/target/` are excluded from Git.
+
 ## 6. Warehouse Data Model
 
-The warehouse contains three analytical tables.
+The Python-managed warehouse contains three operational analytical tables.
 
 ### Dimension Table
 
@@ -149,6 +189,18 @@ Contains SaaS subscription lifecycle events.
 - Captures subscription changes, event types, plans, MRR changes, and seat changes.
 - Uses `event_id` as its primary key.
 
+### dbt-Managed Analytical Relations
+
+dbt builds separate relations without replacing the Python-managed operational tables.
+
+| dbt model | Output relation | Materialization |
+|---|---|---|
+| `dim_customer` | `mart.dbt_dim_customer` | Table |
+| `fact_orders` | `mart.dbt_fact_orders` | Table |
+| `fact_subscription_events` | `mart.dbt_fact_subscription_events` | Table |
+
+The dbt customer dimension is sourced from the Python-managed SCD Type II table. The two dbt fact models are transformed from staging models and enriched using temporally valid customer dimension records.
+
 ## 7. Pipeline Implementation
 
 ### Data Extraction
@@ -167,7 +219,7 @@ Contains SaaS subscription lifecycle events.
 
 ### Data Transformation
 
-The pipeline supports both full-refresh and incremental transformation workflows.
+The Python pipeline supports both full-refresh and incremental transformation workflows.
 
 **Customer Dimension**
 
@@ -219,6 +271,57 @@ The other source tables continue to participate in incremental ingestion and rec
 
 **Implementation Note:** Incremental ingestion uses polling-based snapshot reconciliation rather than native database CDC. Source tables are scanned to identify changes because reliable update timestamps are not available across all source tables.
 
+### dbt SQL Transformations
+
+The dbt project provides a separate transformation layer within the warehouse.
+
+**Staging Models**
+
+Four staging views standardize the raw source data:
+
+- `stg_ecom_customers`
+- `stg_ecom_orders`
+- `stg_saas_accounts`
+- `stg_saas_subscription_events`
+
+**Mart Models**
+
+- `dim_customer` builds a dbt-managed table from the Python-managed SCD Type II dimension.
+- `fact_orders` transforms staged orders and joins them to historically valid customer records.
+- `fact_subscription_events` transforms staged SaaS subscription events and joins them to historically valid customer records.
+
+The SaaS `event_time` source timestamp is interpreted as UTC when compared with the timezone-aware customer validity timestamps.
+
+**Source Freshness**
+
+The warehouse-managed `ingested_at` timestamp is used to monitor ingestion freshness for four raw source tables:
+
+- `raw_ecom.customers`
+- `raw_ecom.orders`
+- `raw_saas.accounts`
+- `raw_saas.subscription_events`
+
+Configured freshness thresholds:
+
+- Warning after 24 hours.
+- Error after 48 hours.
+
+These thresholds assume a daily ingestion schedule. Existing records received a migration-time baseline timestamp when the column was introduced; it does not represent their original historical ingestion time.
+
+**Contracts and Data Quality**
+
+- Enforces dbt model contracts with explicit column data types.
+- Uses `NUMERIC(12,2)` for financial and monetary fact columns.
+- Includes non-null and uniqueness tests.
+- Includes singular SQL tests for SCD Type II integrity, fact grain, and customer relationships.
+- Runs 22 data tests as part of the full dbt build.
+
+**Documentation**
+
+- Generates dbt model documentation and the catalog.
+- Keeps generated artifacts under `dbt/target/`.
+- Excludes generated artifacts and local credentials from Git.
+
 ## 8. Setup Instructions
 
 ### Prerequisites
@@ -261,6 +364,29 @@ Configure credentials for:
 Configure `TARGET_DB_SSLMODE=require` for the Neon target warehouse, as specified in `.env.example`.
 
 Never commit `.env` or database credentials to GitHub.
+
+### Configure dbt
+
+The dbt project is located in the `dbt/` directory.
+
+Create `dbt/profiles.yml` with the PostgreSQL connection profile expected by `dbt_project.yml`.
+
+The profile reads the following environment variables:
+
+- `TARGET_DB_HOST`
+- `TARGET_DB_PORT`
+- `TARGET_DB_USER`
+- `TARGET_DB_PASS`
+- `TARGET_DB_NAME`
+- `TARGET_DB_SSLMODE` (defaults to `require`)
+
+Keep `dbt/profiles.yml` local and do not commit database credentials.
+
+Verify the dbt connection from the project root:
+
+```bash
+dbt debug --project-dir dbt --profiles-dir dbt
+```
 
 ## 9. Pipeline Execution
 
@@ -324,6 +450,38 @@ Failed transformation events remain available for retry.
 
 The full-refresh and incremental workflows serve different purposes. Use full-refresh for complete raw-layer and mart-layer rebuilding, and incremental mode for ongoing source reconciliation and selective downstream processing.
 
+### 4. Execute dbt transformations
+
+Run dbt commands from the project root.
+
+**Validate the dbt connection**
+
+```bash
+dbt debug --project-dir dbt --profiles-dir dbt
+```
+
+**Check source freshness**
+
+```bash
+dbt source freshness --project-dir dbt --profiles-dir dbt
+```
+
+**Build models and run data tests**
+
+```bash
+dbt build --project-dir dbt --profiles-dir dbt
+```
+
+**Generate documentation**
+
+```bash
+dbt docs generate --project-dir dbt --profiles-dir dbt
+```
+
+The dbt build creates the staging views and dbt-managed mart tables, then executes the configured data tests.
+
+Source freshness is run separately from `dbt build`.
+
 ## 10. Current Warehouse Results
 
 The following figures represent the validated warehouse baseline from the initial pipeline population. Subsequent incremental ingestion and transformation runs may change these counts.
@@ -340,7 +498,7 @@ The Neon warehouse has been populated and validated.
 
 All 17 selected source tables passed source-to-target row-count validation.
 
-### Mart Layer
+### Python-Managed Mart Layer
 
 | Table | Records |
 |---|---:|
@@ -348,6 +506,33 @@ All 17 selected source tables passed source-to-target row-count validation.
 | `mart.fact_orders` | 40,000 |
 | `mart.fact_subscription_events` | 3,722 |
 | **Total** | **54,972** |
+
+### dbt-Managed Mart Layer
+
+| Relation | Records |
+|---|---:|
+| `mart.dbt_dim_customer` | 11,250 |
+| `mart.dbt_fact_orders` | 40,000 |
+| `mart.dbt_fact_subscription_events` | 3,722 |
+| **Total** | **54,972** |
+
+### dbt Fact Reconciliation
+
+**Orders**
+
+- 40,000 dbt output rows.
+- 40,000 distinct order IDs.
+- Zero missing customer keys.
+- Zero unmatched temporal customer joins.
+- Financial measures reconcile exactly with the Python-managed order fact table.
+
+**SaaS Subscription Events**
+
+- 3,741 raw source events.
+- 3,722 events matched to customer history.
+- 19 unmatched events excluded from the fact output.
+- 3,722 dbt output events.
+- All output event IDs and compared attributes reconcile with the Python-managed fact table.
 
 ### Data Quality Validation
 
@@ -359,12 +544,22 @@ The following checks have been completed:
 - SCD Type II validity-period checks.
 - Current customer record validation.
 - Raw source-to-target row-count validation.
+- dbt model contract validation.
+- dbt staging and mart model tests.
+- dbt source freshness checks.
+- dbt fact reconciliation against Python-managed outputs.
 
-All completed checks passed.
+All 22 dbt data tests passed.
+
+The full dbt build completed successfully:
+
+`PASS=29 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=29`
+
+The 29 completed resources comprise four staging views, three mart tables, and 22 data tests. Source freshness is validated separately.
 
 Raw-layer validation confirms source-to-target row-count equality. Mart-layer checks cover key uniqueness, referential integrity, required-column nulls, and SCD Type II validity; they do not constitute a full row-by-row comparison against the source systems.
 
-**Documented exception:** 19 SaaS subscription events did not have a historically valid customer dimension match. These events remain available in `raw_saas.subscription_events` and were excluded from `mart.fact_subscription_events`.
+**Documented exception:** 19 SaaS subscription events did not have a historically valid customer dimension match. These events remain available in `raw_saas.subscription_events` and were excluded from the Python-managed and dbt-managed subscription event fact tables.
 
 ## 11. Project Status and Next Steps
 
@@ -390,14 +585,31 @@ Raw-layer validation confirms source-to-target row-count equality. Mart-layer ch
 - Transformation failure tracking and retry support.
 - Incremental pipeline entrypoint integration.
 - Integration tests covering ingestion orchestration and downstream transformations.
+- dbt Core and PostgreSQL adapter configuration.
+- Four dbt staging models.
+- Three dbt-managed mart models.
+- Temporal customer enrichment in dbt fact models.
+- dbt model contracts and 22 passing data tests.
+- Source freshness monitoring for four raw source tables.
+- Fact reconciliation against Python-managed mart outputs.
+- Successful full dbt build and documentation generation.
+- M4 transformation findings and build log documentation.
 
 ### Remaining
 
-- Consolidate final validation and monitoring documentation.
-- Update architecture and warehouse documentation.
-- Complete final code review and Git version control.
-- Perform an end-to-end pipeline verification when appropriate.
+- Final repository-wide code and documentation review.
+- Final Git version control and remote synchronization.
+- End-to-end pipeline verification when appropriate.
 
-## 12. Author
+## 12. Findings and Documentation
+
+| File | Description |
+|---|---|
+| `findings/04_dbt_transformation.md` | M4 dbt architecture, transformations, freshness, contracts, and reconciliation findings |
+| `findings/04_dbt_build.log` | Complete output from the successful dbt build |
+
+Additional architecture and warehouse implementation details are maintained under `docs/`.
+
+## 13. Author
 
 Neharika Mandhan
