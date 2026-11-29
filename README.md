@@ -4,7 +4,7 @@
 
 An end-to-end Python data engineering project that integrates data from two PostgreSQL source databases (E-commerce and SaaS) into a centralized PostgreSQL data warehouse hosted on Neon.
 
-The project demonstrates modular ETL development, efficient data extraction, warehouse modelling, incremental loading, SQL-based transformations, source freshness monitoring, and data quality validation using Python, SQLAlchemy, Pandas, PostgreSQL, and dbt.
+The project demonstrates modular ETL development, efficient data extraction, warehouse modelling, incremental loading, SQL-based transformations, workflow orchestration, source freshness monitoring, and data quality validation using Python, SQLAlchemy, Pandas, PostgreSQL, dbt, and Apache Airflow.
 
 ## 2. Project Objectives
 
@@ -19,6 +19,8 @@ The project demonstrates modular ETL development, efficient data extraction, war
 - Implement incremental ingestion and downstream transformation processing.
 - Build an independent SQL transformation and testing layer using dbt.
 - Monitor source freshness and generate model documentation.
+- Orchestrate pipeline execution using Apache Airflow.
+- Implement task retries, execution deadlines, and backfill validation.
 
 ## 3. Technology Stack
 
@@ -33,6 +35,8 @@ The project demonstrates modular ETL development, efficient data extraction, war
 | python-dotenv | Environment variable management |
 | dbt Core | SQL-based data transformation, testing, and documentation |
 | dbt-postgres | dbt adapter for PostgreSQL |
+| Apache Airflow 3.4.0 | Workflow orchestration and scheduling |
+| Airflow Standard Provider 1.21.0 | Standard operators and task execution |
 | Git & GitHub | Version control |
 
 ## 4. Architecture Overview
@@ -62,12 +66,14 @@ dbt provides a separate SQL-based transformation and data quality layer on top o
 The responsibilities are divided as follows:
 
 **Python**
+
 - Owns full-refresh and incremental ingestion.
 - Maintains customer history using SCD Type II.
 - Maintains the operational order and subscription event fact tables.
 - Handles incremental transformation orchestration.
 
 **dbt**
+
 - Standardizes raw E-commerce and SaaS data through staging models.
 - Builds independently materialized analytical fact tables.
 - Enriches facts using temporally valid customer dimension records.
@@ -75,6 +81,20 @@ The responsibilities are divided as follows:
 - Monitors source freshness and generates model documentation.
 
 The dbt models use separate output relations in the `mart` schema to avoid overwriting Python-managed operational tables.
+
+### Workflow Orchestration
+
+Apache Airflow orchestrates the pipeline through a scheduled DAG.
+
+The orchestration layer coordinates:
+
+1. Incremental ingestion and source reconciliation.
+2. Downstream transformation queue processing.
+3. dbt model builds and automated tests.
+4. Source-to-landing data quality validation.
+5. Pipeline execution documentation.
+
+Reliability features include task retries, exponential backoff, a maximum active run limit, and DAG-run deadline monitoring.
 
 ### Target System
 
@@ -92,10 +112,21 @@ Neon PostgreSQL warehouse with four logical schemas:
 ```text
 multi-source-data-pipeline/
 │
+├── airflow/
+│   ├── dags/
+│   │   ├── deadline_callbacks.py
+│   │   ├── deadline_demo_dag.py
+│   │   ├── pipeline_dag.py
+│   │   └── retry_demo_dag.py
+│   └── BACKFILL.md
 ├── scripts/
-│   └── check_saas_invoice_loader.py
+│   ├── check_saas_invoice_loader.py
+│   ├── airflow_data_quality.py
+│   ├── airflow_documentation.py
+│   └── airflow_drain_transform_queue.py
 ├── data/
 │   └── raw/
+│       └── MANIFEST.md
 ├── docs/
 │   ├── architecture.md
 │   └── target_schema.sql
@@ -146,15 +177,17 @@ multi-source-data-pipeline/
 │   ├── test_incremental_saas_delete.py
 │   └── test_incremental_entrypoint.py
 ├── findings/
+│   ├── 03_reliability.md
 │   ├── 04_dbt_transformation.md
 │   └── 04_dbt_build.log
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
+├── airflow-requirements.txt
 └── README.md
 ```
 
-Local dbt configuration (`dbt/profiles.yml`) and generated dbt artifacts under `dbt/target/` are excluded from Git.
+Local dbt configuration (`dbt/profiles.yml`), generated dbt artifacts under `dbt/target/`, Airflow runtime files under `airflow_home/`, and the dedicated Airflow virtual environment are excluded from Git.
 
 ## 6. Warehouse Data Model
 
@@ -388,6 +421,39 @@ Verify the dbt connection from the project root:
 dbt debug --project-dir dbt --profiles-dir dbt
 ```
 
+### Configure Apache Airflow
+
+Airflow is installed in a separate virtual environment to isolate orchestration dependencies from the main ETL and dbt environment.
+
+Create the Airflow virtual environment:
+
+```bash
+python3.13 -m venv airflow_venv
+source airflow_venv/bin/activate
+```
+
+Install the pinned Airflow dependencies using the official constraints file:
+
+```bash
+python -m pip install -r airflow-requirements.txt \
+  --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.13.txt"
+```
+
+Configure the Airflow home and DAG directory from the repository root:
+
+```bash
+export AIRFLOW_HOME="$PWD/airflow_home"
+export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
+```
+
+Initialize the Airflow metadata database:
+
+```bash
+airflow db migrate
+```
+
+The Airflow runtime directory and virtual environment are local environment resources and are excluded from Git.
+
 ## 9. Pipeline Execution
 
 ### 1. Activate the virtual environment
@@ -482,7 +548,121 @@ The dbt build creates the staging views and dbt-managed mart tables, then execut
 
 Source freshness is run separately from `dbt build`.
 
-## 10. Current Warehouse Results
+## 10. Airflow Orchestration and Reliability
+
+Apache Airflow 3.4.0 orchestrates the multi-source data pipeline through the `multi_source_data_pipeline` DAG.
+
+The DAG coordinates five sequential tasks:
+
+1. **Ingest:** Executes incremental ingestion and source reconciliation.
+2. **Transform:** Processes the downstream transformation queue.
+3. **dbt Build:** Runs dbt models and configured data tests.
+4. **Data Quality:** Validates source-to-landing row counts across 17 tables and generates the raw data manifest.
+5. **Documentation:** Records pipeline execution details.
+
+### Airflow Services
+
+Run Airflow commands from the project root with the Airflow virtual environment activated.
+
+Configure the environment variables in each terminal session:
+
+```bash
+source airflow_venv/bin/activate
+
+export AIRFLOW_HOME="$PWD/airflow_home"
+export AIRFLOW__CORE__DAGS_FOLDER="$PWD/airflow/dags"
+```
+
+Start the Airflow API server:
+
+```bash
+airflow api-server
+```
+
+Start the scheduler in another terminal:
+
+```bash
+airflow scheduler
+```
+
+Start the DAG processor separately when using a separate DAG processor service:
+
+```bash
+airflow dag-processor
+```
+
+The Airflow API server provides the web interface for monitoring DAGs, task instances, logs, and execution history.
+
+### Trigger the Pipeline
+
+The production DAG is configured with:
+
+- Schedule: `@daily`
+- Catchup: Disabled
+- Maximum active DAG runs: 1
+- Task retries: 2 retries
+- Retry delay: 2 minutes
+- Exponential retry backoff with a maximum retry delay of 10 minutes
+- DAG-run deadline: 60 minutes from the queued time
+
+Unpause the DAG when ready to enable scheduled execution:
+
+```bash
+airflow dags unpause multi_source_data_pipeline
+```
+
+Trigger a manual run:
+
+```bash
+airflow dags trigger multi_source_data_pipeline
+```
+
+The DAG can also be monitored through the Airflow UI.
+
+### Retry and Deadline Handling
+
+The pipeline includes reliability mechanisms to handle task failures and execution delays.
+
+**Task Retries**
+
+- Configures two retries for eligible tasks.
+- Uses a two-minute initial retry delay.
+- Applies exponential backoff.
+- Limits the maximum retry delay to ten minutes.
+
+**Retry Demonstration**
+
+The separate `retry_demo` DAG demonstrates task retry behaviour by deliberately failing on its first attempt and succeeding on a subsequent attempt.
+
+**Deadline Monitoring**
+
+The production DAG has a configured 60-minute DAG-run deadline.
+
+A separate `deadline_demo` DAG demonstrates deadline handling using a deliberately long-running task and a shorter deadline.
+
+Deadline callbacks provide execution alerts through logging. External email or messaging integrations are not configured.
+
+### Historical Backfill and Reconciliation
+
+A historical backfill was executed for the production DAG using the logical date November 1, 2026.
+
+The backfill completed successfully:
+
+- All five pipeline tasks succeeded.
+- The DAG run completed in 20 minutes and 49 seconds.
+- The configured deadline was met.
+- All 17 raw-layer table reconciliations passed.
+- All three mart table counts matched their previously recorded baseline.
+
+The backfill was executed with the Airflow UI's Drain option after the initial CLI-created backfill remained queued while the production DAG was paused.
+
+Detailed execution evidence, commands, task attempts, row counts, and limitations are documented in:
+
+`airflow/BACKFILL.md`
+
+**Backfill limitation:** The ingestion implementation performs full-snapshot reconciliation against the current source tables. The backfill replays the pipeline for a historical Airflow logical date; it does not reconstruct the source data as it existed on November 1, 2026.
+
+## 11. Current Warehouse Results
 
 The following figures represent the validated warehouse baseline from the initial pipeline population. Subsequent incremental ingestion and transformation runs may change these counts.
 
@@ -561,7 +741,7 @@ Raw-layer validation confirms source-to-target row-count equality. Mart-layer ch
 
 **Documented exception:** 19 SaaS subscription events did not have a historically valid customer dimension match. These events remain available in `raw_saas.subscription_events` and were excluded from the Python-managed and dbt-managed subscription event fact tables.
 
-## 11. Project Status and Next Steps
+## 12. Project Status and Next Steps
 
 ### Completed
 
@@ -594,6 +774,11 @@ Raw-layer validation confirms source-to-target row-count equality. Mart-layer ch
 - Fact reconciliation against Python-managed mart outputs.
 - Successful full dbt build and documentation generation.
 - M4 transformation findings and build log documentation.
+- Airflow DAG orchestration and task dependencies.
+- Task retry policies and exponential backoff.
+- DAG-run deadline monitoring and demonstration DAGs.
+- Successful historical backfill execution and reconciliation.
+- Airflow setup, dependency, and backfill documentation.
 
 ### Remaining
 
@@ -601,15 +786,17 @@ Raw-layer validation confirms source-to-target row-count equality. Mart-layer ch
 - Final Git version control and remote synchronization.
 - End-to-end pipeline verification when appropriate.
 
-## 12. Findings and Documentation
+## 13. Findings and Documentation
 
 | File | Description |
 |---|---|
+| `findings/03_reliability.md` | Airflow orchestration, retry policies, deadline monitoring, and reliability findings |
+| `airflow/BACKFILL.md` | Historical backfill execution, task results, row-count reconciliation, and limitations |
 | `findings/04_dbt_transformation.md` | M4 dbt architecture, transformations, freshness, contracts, and reconciliation findings |
 | `findings/04_dbt_build.log` | Complete output from the successful dbt build |
 
 Additional architecture and warehouse implementation details are maintained under `docs/`.
 
-## 13. Author
+## 14. Author
 
 Neharika Mandhan

@@ -1,6 +1,5 @@
-
 from datetime import timedelta
-
+from pathlib import Path
 import pendulum
 
 from airflow import DAG
@@ -19,10 +18,11 @@ from deadline_callbacks import pipeline_deadline_callback
 # Project configuration
 # --------------------------------------------------
 
-PROJECT_ROOT = "/Users/neharika/Python_Projects/multi-source-data-pipeline"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-PYTHON_EXECUTABLE = f"{PROJECT_ROOT}/venv/bin/python"
-DBT_EXECUTABLE = f"{PROJECT_ROOT}/venv/bin/dbt"
+VENV_BIN = PROJECT_ROOT / "venv" / "bin"
+PYTHON_EXECUTABLE = VENV_BIN / "python"
+DBT_EXECUTABLE = VENV_BIN / "dbt"
 
 
 # --------------------------------------------------
@@ -81,6 +81,7 @@ with DAG(
         task_id="ingest",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
+            f"PYTHONPATH={PROJECT_ROOT} "
             f"{PYTHON_EXECUTABLE} -c "
             "'from src.ingest.cdc import run_incremental_ingestion; "
             "run_incremental_ingestion()'"
@@ -95,6 +96,7 @@ with DAG(
         task_id="transform",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
+            f"PYTHONPATH={PROJECT_ROOT} "
             f"{PYTHON_EXECUTABLE} "
             "scripts/airflow_drain_transform_queue.py"
         ),
@@ -125,6 +127,7 @@ with DAG(
         task_id="data_quality",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
+            f"PYTHONPATH={PROJECT_ROOT} "
             f"{PYTHON_EXECUTABLE} "
             "scripts/airflow_data_quality.py"
         ),
@@ -138,6 +141,7 @@ with DAG(
         task_id="documentation",
         bash_command=(
             f"cd {PROJECT_ROOT} && "
+            f"PYTHONPATH={PROJECT_ROOT} "
             f"{PYTHON_EXECUTABLE} "
             "scripts/airflow_documentation.py"
         ),

@@ -1,6 +1,6 @@
 # Raw Data Landing Manifest
 
-**Extraction and validation timestamp:** 2026-11-27T21:27:41+05:30
+**Extraction and validation timestamp:** 2026-11-30T03:44:35+05:30
 
 ## Landing Summary
 

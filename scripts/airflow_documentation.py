@@ -1,8 +1,7 @@
 
 from datetime import datetime
 from pathlib import Path
-
-import pendulum
+from zoneinfo import ZoneInfo
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -10,7 +9,9 @@ LOG_FILE = PROJECT_ROOT / "logs" / "pipeline_runs.md"
 
 
 def main():
-    timestamp = pendulum.now("Asia/Kolkata").to_datetime_string()
+    timestamp = datetime.now(ZoneInfo("Asia/Kolkata")).strftime(
+    "%Y-%m-%d %H:%M:%S"
+    )
 
     entry = (
         f"\n## Pipeline execution: {timestamp}\n\n"

@@ -8,9 +8,7 @@ from airflow import DAG
 from airflow.providers.standard.operators.bash import BashOperator
 
 
-PROJECT_ROOT = Path(
-    "/Users/neharika/Python_Projects/multi-source-data-pipeline"
-)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 MARKER_FILE = PROJECT_ROOT / "airflow_home" / "retry_demo_marker.txt"
 
