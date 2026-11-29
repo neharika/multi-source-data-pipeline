@@ -1,0 +1,23 @@
+name: multi_source_data_pipeline
+version: "1.0.0"
+config-version: 2
+
+profile: multi_source_data_pipeline
+
+model-paths: ["models"]
+test-paths: ["tests"]
+analysis-paths: ["analyses"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+seed-paths: ["seeds"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  multi_source_data_pipeline:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

@@ -1,0 +1,167 @@
+version: 2
+
+models:
+  - name: fact_orders
+    description: "One row per unique E-commerce order, enriched with the customer surrogate key."
+
+    config:
+      contract:
+        enforced: true
+
+    columns:
+      - name: order_id
+        description: "Unique identifier for each order."
+        data_type: bigint
+        data_tests:
+          - not_null
+          - unique
+
+      - name: customer_sk
+        description: "Surrogate key referencing the customer dimension."
+        data_type: bigint
+        data_tests:
+          - not_null
+
+      - name: created_at
+        description: "Timestamp when the order was created."
+        data_type: timestamptz
+        data_tests:
+          - not_null
+
+      - name: status
+        data_type: text
+        data_tests:
+          - not_null
+
+      - name: payment_status
+        data_type: text
+        data_tests:
+          - not_null
+
+      - name: subtotal
+        data_type: numeric
+
+      - name: discount
+        data_type: numeric
+
+      - name: tax
+        data_type: numeric
+
+      - name: shipping_fee
+        data_type: numeric
+
+      - name: total
+        data_type: numeric
+
+  - name: fact_subscription_events
+    description: "One row per unique SaaS subscription event, enriched with the customer surrogate key."
+
+    config:
+      contract:
+        enforced: true
+
+    columns:
+      - name: event_id
+        description: "Unique identifier for each subscription event."
+        data_type: integer
+        data_tests:
+          - not_null
+          - unique
+
+      - name: customer_sk
+        description: "Surrogate key referencing the customer dimension."
+        data_type: bigint
+        data_tests:
+          - not_null
+
+      - name: subscription_id
+        data_type: integer
+
+      - name: user_id
+        data_type: integer
+
+      - name: actor_user_id
+        data_type: integer
+
+      - name: event_type
+        data_type: text
+
+      - name: event_time
+        data_type: timestamp without time zone
+
+      - name: from_plan
+        data_type: text
+
+      - name: to_plan
+        data_type: text
+
+      - name: mrr_delta
+        data_type: numeric
+
+      - name: seats_delta
+        data_type: integer
+
+  - name: dim_customer
+    description: "Customer dimension with historical versions maintained using SCD Type 2."
+
+    config:
+      contract:
+        enforced: true
+
+    columns:
+      - name: customer_sk
+        description: "Unique surrogate key for each customer version."
+        data_type: bigint
+        data_tests:
+          - not_null
+          - unique
+
+      - name: source_system
+        data_type: character varying(20)
+        data_tests:
+          - not_null
+
+      - name: source_customer_id
+        data_type: bigint
+        data_tests:
+          - not_null
+
+      - name: customer_name
+        data_type: text
+
+      - name: email
+        data_type: text
+
+      - name: country
+        data_type: text
+
+      - name: city
+        data_type: text
+
+      - name: industry
+        data_type: text
+
+      - name: employee_count
+        data_type: integer
+
+      - name: account_type
+        data_type: text
+
+      - name: lifecycle_stage
+        data_type: text
+
+      - name: acquisition_channel
+        data_type: text
+
+      - name: valid_from
+        data_type: timestamp with time zone
+        data_tests:
+          - not_null
+
+      - name: valid_to
+        data_type: timestamp with time zone
+
+      - name: is_current
+        data_type: boolean
+        data_tests:
+          - not_null

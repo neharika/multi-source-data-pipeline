@@ -1,0 +1,36 @@
+
+version: 2
+
+sources:
+  - name: ecom_raw
+    description: "Raw E-commerce data loaded by the Python ingestion pipeline."
+    schema: raw_ecom
+    tables:
+      - name: customers
+        description: "Raw E-commerce customer records."
+
+      - name: orders
+        description: "Raw E-commerce order records."
+
+  - name: saas_raw
+    description: "Raw SaaS data loaded by the Python ingestion pipeline."
+    schema: raw_saas
+    tables:
+      - name: accounts
+        description: "Raw SaaS account records."
+
+      - name: subscription_events
+        description: "Raw SaaS subscription event records."
+
+  - name: mart
+    description: "Operational marts maintained by the Python transformation pipeline."
+    schema: mart
+    tables:
+      - name: fact_orders
+        description: "One row per unique E-commerce order, enriched with the customer surrogate key."
+
+      - name: dim_customer
+        description: "SCD Type 2 customer dimension maintained by the Python transformation pipeline."
+
+      - name: fact_subscription_events
+        description: "One row per unique SaaS subscription event, enriched with the customer surrogate key."

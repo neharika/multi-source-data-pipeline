@@ -85,3 +85,12 @@ docs/_build/
 
 # SQLTools local session files
 *.session.sql
+
+# ==========================================
+# dbt
+# ==========================================
+dbt/profiles.yml
+dbt/.user.yml
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/

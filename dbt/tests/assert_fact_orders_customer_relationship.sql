@@ -1,0 +1,10 @@
+select
+    f.order_id,
+    f.customer_sk
+
+from {{ ref('fact_orders') }} as f
+
+left join {{ ref('dim_customer') }} as d
+    on f.customer_sk = d.customer_sk
+
+where d.customer_sk is null

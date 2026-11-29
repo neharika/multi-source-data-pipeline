@@ -6,9 +6,6 @@ from src.db import get_target_engine
 from src.transform.customers import normalize_missing_values
 
 
-# Reuse one target database engine across incremental transformations.
-engine = get_target_engine()
-
 
 def read_affected_saas_events(conn, event_ids):
     """
@@ -1454,13 +1451,17 @@ def apply_affected_customer_scd2(
     Opens and commits one transaction, then returns the results.
     """
 
-    with engine.begin() as conn:
+    engine = get_target_engine()
 
-        result = apply_affected_customer_scd2_in_transaction(
-            conn,
-            incoming_customers,
-            deleted_identities
-        )
+    try:
+        with engine.begin() as conn:
+            result = apply_affected_customer_scd2_in_transaction(
+                conn,
+                incoming_customers,
+                deleted_identities
+            )
+    finally:
+        engine.dispose()
 
     print("\nSelective customer SCD2 processing completed.")
     print(f"New customers: {len(result['new']):,}")
