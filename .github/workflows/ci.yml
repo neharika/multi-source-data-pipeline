@@ -307,22 +307,23 @@ jobs:
 
           IMPORT_ERRORS=$(airflow dags list-import-errors \
             --bundle-name dags-folder \
-            --output json)
+            --output json 2>/dev/null)
 
           echo "$IMPORT_ERRORS"
 
-          python -c '
+          printf '%s\n' "$IMPORT_ERRORS" | python -c '
           import json
           import sys
 
-          errors = json.loads(sys.stdin.read())
+          output = sys.stdin.read().strip()
+          errors = json.loads(output)
+
           if errors:
               print("DAG import errors detected.")
               sys.exit(1)
 
           print("No DAG import errors.")
-          ' <<< "$IMPORT_ERRORS"
-
+          '
           airflow tasks list \
             --bundle-name dags-folder \
             multi_source_data_pipeline
