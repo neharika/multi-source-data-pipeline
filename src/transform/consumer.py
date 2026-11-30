@@ -12,8 +12,6 @@ from src.transform.incremental import (
     standardize_affected_customers,
 )
 
-engine = get_target_engine()
-
 CONSUMER_LOCK_ID = 741202611
 
 KEY_COLUMNS = {
@@ -331,8 +329,10 @@ def run_incremental_transformations(batch_size=1000):
         raise ValueError("batch_size must be greater than zero.")
 
     selected_ids = []
+    engine = None
 
     try:
+        engine = get_target_engine()
         with engine.begin() as conn:
 
             # Ensure only one transformation consumer runs at a time.
@@ -429,3 +429,7 @@ def run_incremental_transformations(batch_size=1000):
                 )
 
         raise
+
+    finally:
+        if engine is not None:
+            engine.dispose()
