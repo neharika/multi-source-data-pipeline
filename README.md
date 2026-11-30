@@ -1,5 +1,7 @@
 # Multi-Source Data Engineering Pipeline
 
+![CI](https://github.com/neharika/multi-source-data-pipeline/actions/workflows/ci.yml/badge.svg)
+
 ## Project at a Glance
 
 An end-to-end data engineering pipeline that integrates E-commerce and SaaS data from two PostgreSQL source systems into a centralized Neon PostgreSQL warehouse.
