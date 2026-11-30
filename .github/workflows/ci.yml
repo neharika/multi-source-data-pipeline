@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -227,7 +228,6 @@ jobs:
           );
           SQL
 
-
       - name: Create CI dbt profile
         working-directory: dbt
         run: |
@@ -246,7 +246,6 @@ jobs:
                 threads: 4
                 sslmode: "{{ env_var('TARGET_DB_SSLMODE', 'require') }}"
           YAML
-
 
       - name: Run dbt models
         working-directory: dbt
@@ -316,14 +315,33 @@ jobs:
           import sys
 
           output = sys.stdin.read().strip()
-          errors = json.loads(output)
+          decoder = json.JSONDecoder()
+          errors = None
+
+          for index, character in enumerate(output):
+              if character != "[":
+                  continue
+
+              try:
+                  candidate, _ = decoder.raw_decode(output[index:])
+              except json.JSONDecodeError:
+                  continue
+
+              if isinstance(candidate, list):
+                  errors = candidate
+
+          if errors is None:
+              print("Could not parse Airflow DAG import-error output.")
+              sys.exit(1)
 
           if errors:
-              print("DAG import errors detected.")
+              print("DAG import errors detected:")
+              print(json.dumps(errors, indent=2))
               sys.exit(1)
 
           print("No DAG import errors.")
           '
+
           airflow tasks list \
             --bundle-name dags-folder \
             multi_source_data_pipeline
