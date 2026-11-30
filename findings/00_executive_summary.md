@@ -26,6 +26,7 @@ This project implements an end-to-end data pipeline that integrates e-commerce a
 - All **17 raw-table reconciliations passed**, and all three mart record counts matched their expected baselines.
 - Added automated monitoring for row-count correctness, data freshness, and historical row-count trends.
 - Added **15 passing local pytest tests** and passed Ruff checks across `src` and `tests`.
+- GitHub Actions CI passed all three jobs: Python lint and tests, dbt build and tests, and Airflow DAG validation.
 
 ## Engineering Outcome
 
@@ -35,6 +36,5 @@ The implementation combines Python, PostgreSQL, dbt, and Apache Airflow, with au
 
 ## Remaining Validation
 
-- Execute and verify the GitHub Actions CI workflow.
 - Complete the final project review and 30-minute technical defense.
 - Obtain reviewer sign-off.
