@@ -3,6 +3,7 @@ from sqlalchemy import text
 
 from src.db import get_target_engine
 
+
 def normalize_missing_values(df):
     """
     Convert Pandas missing values, empty strings,

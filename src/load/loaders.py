@@ -1,10 +1,9 @@
 from psycopg2.extras import Json, execute_values
-from sqlalchemy import Column, MetaData, Table, inspect, text
-from sqlalchemy import DateTime
+from sqlalchemy import Column, DateTime, MetaData, Table, inspect, text
 
 from src.config import (
-    LOAD_CHUNK_SIZE,
     ECOM_PRIMARY_KEYS,
+    LOAD_CHUNK_SIZE,
     SAAS_PRIMARY_KEYS,
 )
 from src.db import get_target_engine

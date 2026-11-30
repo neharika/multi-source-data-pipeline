@@ -1,31 +1,27 @@
 
 import argparse
 
+from src.db import get_ecom_engine, get_saas_engine
 from src.extract.ecom_extract import extract_ecom_tables
 from src.extract.saas_extract import extract_saas_tables
+from src.ingest.cdc import run_incremental_ingestion
 from src.load.loaders import load_chunks
 from src.monitoring import validate_row_counts, write_manifest
-from src.db import get_ecom_engine, get_saas_engine
-
-from src.ingest.cdc import run_incremental_ingestion
 from src.transform.consumer import run_incremental_transformations
-
 from src.transform.customers import (
+    load_incremental_customers,
     read_customer_sources,
     standardize_customer_sources,
-    load_incremental_customers
 )
-
 from src.transform.facts import (
+    load_fact_orders,
     prepare_orders,
     select_fact_order_columns,
-    load_fact_orders
 )
-
 from src.transform.saas_facts import (
+    load_fact_subscription_events,
     prepare_subscription_events,
     select_fact_subscription_event_columns,
-    load_fact_subscription_events
 )
 
 

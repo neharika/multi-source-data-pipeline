@@ -99,3 +99,5 @@ dbt/logs/
 # Airflow runtime files
 airflow_home/
 airflow_venv/
+# Local pipeline execution history
+/logs/

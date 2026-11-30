@@ -1,19 +1,18 @@
 
 import json
+from datetime import UTC, datetime
 
 from psycopg2.extras import execute_values
 from sqlalchemy import text
-from datetime import datetime, timezone
 
 from src.config import (
-    LOAD_CHUNK_SIZE,
-    ECOM_TABLES,
-    SAAS_TABLES,
     ECOM_PRIMARY_KEYS,
+    ECOM_TABLES,
+    LOAD_CHUNK_SIZE,
     SAAS_PRIMARY_KEYS,
+    SAAS_TABLES,
 )
 from src.db import get_target_engine
-
 
 # Only source tables that currently feed downstream mart transformations.
 TRANSFORMATION_TABLES = {
@@ -69,8 +68,8 @@ def upsert_chunk(
     """
 
     from src.ingest.reconciliation import (
-        serialize_primary_key,
         hash_row,
+        serialize_primary_key,
     )
 
     # --------------------------------------------------
@@ -354,7 +353,7 @@ def upsert_chunk(
                         ]
 
                         if (source_schema, table_name) in FRESHNESS_TABLES:
-                            ingested_at = datetime.now(timezone.utc)
+                            ingested_at = datetime.now(UTC)
                             batch = [
                                 tuple(row) + (ingested_at,)
                                 for row in batch

@@ -1,9 +1,7 @@
 
 from src.config import ECOM_PRIMARY_KEYS, SAAS_PRIMARY_KEYS
-
 from src.extract.ecom_extract import extract_ecom_tables
 from src.extract.saas_extract import extract_saas_tables
-
 from src.ingest.loaders import upsert_chunk
 from src.ingest.reconciliation import (
     get_scan_marker,

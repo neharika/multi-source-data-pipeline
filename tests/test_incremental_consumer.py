@@ -3,8 +3,7 @@ from contextlib import contextmanager
 from sqlalchemy import text
 
 from src.db import get_target_engine
-import src.transform.consumer as consumer
-
+from src.transform import consumer
 
 engine = get_target_engine()
 

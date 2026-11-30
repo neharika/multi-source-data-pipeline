@@ -1,18 +1,16 @@
 import pandas as pd
-
-from sqlalchemy import bindparam,text
+from sqlalchemy import bindparam, text
 
 from src.db import get_target_engine
 from src.transform.incremental import (
-    read_affected_ecom_customers,
-    read_affected_saas_accounts,
-    get_affected_first_order_dates,
-    standardize_affected_customers,
     apply_affected_customer_scd2_in_transaction,
     apply_affected_ecom_facts_in_transaction,
     apply_affected_saas_facts_in_transaction,
+    get_affected_first_order_dates,
+    read_affected_ecom_customers,
+    read_affected_saas_accounts,
+    standardize_affected_customers,
 )
-
 
 engine = get_target_engine()
 
@@ -424,7 +422,7 @@ def run_incremental_transformations(batch_size=1000):
                         exc
                     )
 
-            except Exception as failure_exc:
+            except Exception as failure_exc:  # noqa: BLE001
                 print(
                     "WARNING: Could not mark transformation events "
                     f"as FAILED: {failure_exc}"

@@ -1,0 +1,328 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-quality:
+    name: Python lint and tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run Ruff
+        run: ruff check src tests
+
+      - name: Run pytest
+        run: python -m pytest -v
+
+  dbt-quality:
+    name: dbt build and tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: ci_db
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d ci_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dbt
+        run: |
+          python -m pip install --upgrade pip
+          pip install dbt-core==1.12.0 dbt-postgres==1.11.0
+
+      - name: Create CI source tables and fixtures
+        env:
+          PGPASSWORD: ci_password
+        run: |
+          psql -h localhost -U ci_user -d ci_db <<'SQL'
+          CREATE SCHEMA raw_ecom;
+          CREATE SCHEMA raw_saas;
+          CREATE SCHEMA mart;
+
+          CREATE TABLE raw_ecom.customers (
+              customer_id BIGINT,
+              first_name TEXT,
+              last_name TEXT,
+              created_at TIMESTAMPTZ,
+              dob DATE,
+              gender TEXT,
+              primary_email TEXT,
+              primary_phone TEXT,
+              country TEXT,
+              state TEXT,
+              city TEXT,
+              is_email_verified BOOLEAN,
+              is_phone_verified BOOLEAN,
+              marketing_opt_in BOOLEAN,
+              lifecycle_stage TEXT,
+              acquisition_channel TEXT,
+              source TEXT,
+              utm_campaign TEXT,
+              utm_medium TEXT,
+              utm_source TEXT,
+              ingested_at TIMESTAMPTZ
+          );
+
+          CREATE TABLE raw_ecom.orders (
+              order_id BIGINT,
+              order_number TEXT,
+              created_at TIMESTAMPTZ,
+              customer_id BIGINT,
+              session_id TEXT,
+              cart_id TEXT,
+              price_list_id TEXT,
+              status TEXT,
+              subtotal NUMERIC(12,2),
+              discount NUMERIC(12,2),
+              tax NUMERIC(12,2),
+              shipping_fee NUMERIC(12,2),
+              total NUMERIC(12,2),
+              payment_status TEXT,
+              shipping_address_id TEXT,
+              billing_address_id TEXT,
+              applied_coupon_id TEXT,
+              applied_promo_id TEXT,
+              ingested_at TIMESTAMPTZ
+          );
+
+          CREATE TABLE raw_saas.accounts (
+              account_id BIGINT,
+              name TEXT,
+              account_type TEXT,
+              industry TEXT,
+              employee_count INTEGER,
+              country TEXT,
+              signup_date DATE,
+              acquisition_channel TEXT,
+              ingested_at TIMESTAMPTZ
+          );
+
+          CREATE TABLE raw_saas.subscription_events (
+              event_id INTEGER,
+              subscription_id INTEGER,
+              user_id INTEGER,
+              event_type TEXT,
+              event_time TIMESTAMP WITHOUT TIME ZONE,
+              from_plan TEXT,
+              to_plan TEXT,
+              mrr_delta NUMERIC(12,2),
+              account_id BIGINT,
+              actor_user_id INTEGER,
+              seats_delta INTEGER,
+              ingested_at TIMESTAMPTZ
+          );
+
+          CREATE TABLE mart.dim_customer (
+              customer_sk BIGINT,
+              source_system VARCHAR(20),
+              source_customer_id BIGINT,
+              customer_name TEXT,
+              email TEXT,
+              country TEXT,
+              city TEXT,
+              industry TEXT,
+              employee_count INTEGER,
+              account_type TEXT,
+              lifecycle_stage TEXT,
+              acquisition_channel TEXT,
+              valid_from TIMESTAMPTZ,
+              valid_to TIMESTAMPTZ,
+              is_current BOOLEAN
+          );
+
+          INSERT INTO raw_ecom.customers (
+              customer_id, first_name, last_name, created_at,
+              country, city, primary_email, ingested_at
+          ) VALUES (
+              101, 'CI', 'Customer', '2026-01-01 00:00:00+00',
+              'India', 'Raipur', 'ci@example.com', NOW()
+          );
+
+          INSERT INTO raw_ecom.orders (
+              order_id, order_number, created_at, customer_id,
+              status, subtotal, discount, tax, shipping_fee,
+              total, payment_status, ingested_at
+          ) VALUES (
+              1001, 'CI-1001', '2026-02-01 12:00:00+00', 101,
+              'delivered', 1000.00, 0.00, 100.00, 50.00,
+              1150.00, 'paid', NOW()
+          );
+
+          INSERT INTO raw_saas.accounts (
+              account_id, name, account_type, industry,
+              employee_count, country, signup_date,
+              acquisition_channel, ingested_at
+          ) VALUES (
+              202, 'CI Account', 'business', 'Technology',
+              50, 'India', '2026-01-01',
+              'organic', NOW()
+          );
+
+          INSERT INTO raw_saas.subscription_events (
+              event_id, subscription_id, user_id, event_type,
+              event_time, from_plan, to_plan, mrr_delta,
+              account_id, actor_user_id, seats_delta, ingested_at
+          ) VALUES (
+              2001, 3001, 4001, 'subscription_created',
+              '2026-02-02 12:00:00', NULL, 'pro', 100.00,
+              202, 4001, 5, NOW()
+          );
+
+          INSERT INTO mart.dim_customer (
+              customer_sk, source_system, source_customer_id,
+              customer_name, email, country, city, industry,
+              employee_count, account_type, lifecycle_stage,
+              acquisition_channel, valid_from, valid_to, is_current
+          ) VALUES
+          (
+              1, 'ecom', 101, 'CI Customer', 'ci@example.com',
+              'India', 'Raipur', NULL, NULL, NULL,
+              'active', 'organic',
+              '2026-01-01 00:00:00+00', NULL, TRUE
+          ),
+          (
+              2, 'saas', 202, 'CI Account', NULL,
+              'India', NULL, 'Technology', 50, 'business',
+              NULL, 'organic',
+              '2026-01-01 00:00:00+00', NULL, TRUE
+          );
+          SQL
+
+
+      - name: Create CI dbt profile
+        working-directory: dbt
+        run: |
+          cat > profiles.yml <<'YAML'
+          multi_source_data_pipeline:
+            target: dev
+            outputs:
+              dev:
+                type: postgres
+                host: "{{ env_var('TARGET_DB_HOST') }}"
+                port: "{{ env_var('TARGET_DB_PORT') | int }}"
+                user: "{{ env_var('TARGET_DB_USER') }}"
+                password: "{{ env_var('TARGET_DB_PASS') }}"
+                dbname: "{{ env_var('TARGET_DB_NAME') }}"
+                schema: mart
+                threads: 4
+                sslmode: "{{ env_var('TARGET_DB_SSLMODE', 'require') }}"
+          YAML
+
+
+      - name: Run dbt models
+        working-directory: dbt
+        env:
+          TARGET_DB_HOST: localhost
+          TARGET_DB_PORT: "5432"
+          TARGET_DB_USER: ci_user
+          TARGET_DB_PASS: ci_password
+          TARGET_DB_NAME: ci_db
+          TARGET_DB_SSLMODE: disable
+        run: |
+          dbt run --profiles-dir .
+
+      - name: Run dbt tests
+        working-directory: dbt
+        env:
+          TARGET_DB_HOST: localhost
+          TARGET_DB_PORT: "5432"
+          TARGET_DB_USER: ci_user
+          TARGET_DB_PASS: ci_password
+          TARGET_DB_NAME: ci_db
+          TARGET_DB_SSLMODE: disable
+        run: |
+          dbt test --profiles-dir .
+
+  airflow-dag-validation:
+    name: Airflow DAG validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Airflow
+        run: |
+          python -m pip install --upgrade pip
+          pip install \
+            -r airflow-requirements.txt \
+            pandas \
+            python-dotenv \
+            psycopg2-binary \
+            schedule \
+            --constraint \
+            https://raw.githubusercontent.com/apache/airflow/constraints-3.4.0/constraints-3.13.txt
+
+      - name: Validate DAG imports
+        env:
+          AIRFLOW_HOME: ${{ runner.temp }}/airflow
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/airflow/dags
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          airflow db migrate
+
+          IMPORT_ERRORS=$(airflow dags list-import-errors \
+            --bundle-name dags-folder \
+            --output json)
+
+          echo "$IMPORT_ERRORS"
+
+          python -c '
+          import json
+          import sys
+
+          errors = json.loads(sys.stdin.read())
+          if errors:
+              print("DAG import errors detected.")
+              sys.exit(1)
+
+          print("No DAG import errors.")
+          ' <<< "$IMPORT_ERRORS"
+
+          airflow tasks list \
+            --bundle-name dags-folder \
+            multi_source_data_pipeline

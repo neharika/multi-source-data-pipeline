@@ -1,10 +1,9 @@
 
 import pandas as pd
-from sqlalchemy import text, bindparam
+from sqlalchemy import bindparam, text
 
 from src.db import get_target_engine
 from src.transform.customers import normalize_missing_values
-
 
 
 def read_affected_saas_events(conn, event_ids):

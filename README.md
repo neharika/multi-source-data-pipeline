@@ -1,5 +1,60 @@
 # Multi-Source Data Engineering Pipeline
 
+## Project at a Glance
+
+An end-to-end data engineering pipeline that integrates E-commerce and SaaS data from two PostgreSQL source systems into a centralized Neon PostgreSQL warehouse.
+
+The project demonstrates how to build a reliable data platform using Python, PostgreSQL, SQLAlchemy, dbt, and Apache Airflow.
+
+### Key Engineering Capabilities
+
+- **Multi-source ingestion:** Extracts data from 17 source tables using keyset pagination and batch loading.
+- **Incremental processing:** Detects INSERT, UPDATE, and DELETE changes using row-hash-based snapshot reconciliation.
+- **Historical modelling:** Maintains customer history through Slowly Changing Dimension Type II (SCD Type II).
+- **Transformation orchestration:** Uses a durable transformation queue to process affected customer and fact records selectively.
+- **Analytics engineering:** Implements dbt staging models, analytical marts, model contracts, and automated SQL tests.
+- **Workflow orchestration:** Coordinates ingestion, transformations, dbt builds, data quality, and documentation through Apache Airflow.
+- **Observability:** Tracks ingestion freshness, row-count discrepancies, and historical row-count trends.
+- **Continuous integration:** Uses GitHub Actions to validate Python quality, dbt models, and Airflow DAG imports.
+
+### Architecture
+
+```mermaid
+flowchart TD
+    A[E-commerce PostgreSQL] --> C[Python Extraction]
+    B[SaaS PostgreSQL] --> C
+    C --> D[Raw Warehouse Schemas]
+    D --> E[Snapshot Reconciliation]
+    E --> F[Transformation Queue]
+    F --> G[Python SCD Type II and Fact Processing]
+    D --> H[dbt Staging Models]
+    G --> I[Python-managed Marts]
+    H --> J[dbt-managed Marts]
+    I --> K[Neon PostgreSQL Warehouse]
+    J --> K
+    K --> L[Data Quality and Monitoring]
+    M[Apache Airflow] --> C
+    M --> F
+    M --> H
+    M --> L
+    N[GitHub Actions CI] --> O[Python, dbt and DAG Validation]
+```
+
+### Validated Project Baseline
+
+| Metric | Validated result |
+|---|---:|
+| Source tables | 17 |
+| Raw records ingested | 1,011,809 |
+| Python-managed mart records | 54,972 |
+| dbt-managed mart records | 54,972 |
+| dbt data tests passed | 22 |
+| dbt build resources passed | 29 |
+
+*These figures represent the documented warehouse baseline, not a claim about the latest live database state.*
+
+
+
 ## 1. Project Overview
 
 An end-to-end Python data engineering project that integrates data from two PostgreSQL source databases (E-commerce and SaaS) into a centralized PostgreSQL data warehouse hosted on Neon.
@@ -94,6 +149,58 @@ The orchestration layer coordinates:
 4. Source-to-landing data quality validation.
 5. Pipeline execution documentation.
 
+### Operational Monitoring and Observability
+
+The pipeline includes a monitoring layer implemented in `src/monitoring.py` and integrated into the Airflow data quality task.
+
+**1. Source Freshness Monitoring**
+
+- Monitors ingestion watermarks for all 17 configured source tables.
+- Calculates elapsed hours since the last successful load.
+- Classifies freshness using operational thresholds:
+
+| Freshness age | Status |
+|---|---|
+| Up to 26 hours | PASS |
+| More than 26 and up to 30 hours | WARNING |
+| More than 30 hours | FAIL |
+| Missing watermark | MISSING |
+
+WARNING statuses are reported without failing the task. FAIL and MISSING statuses fail the data quality task.
+
+**2. Row-Count Validation**
+
+- Compares source and warehouse row counts.
+- Reports source rows, target rows, and validation status.
+- Identifies discrepancies between source and landing tables.
+
+**3. Historical Trend Monitoring**
+
+- Records per-table monitoring snapshots in `control.monitoring_snapshots`.
+- Stores source and target row counts, row-count differences, load age, and freshness status.
+- Compares current row counts with previous snapshots.
+- Classifies trends as BASELINE, INCREASED, DECREASED, or UNCHANGED.
+
+**4. Monitoring Persistence**
+
+Each monitoring execution generates a run identifier and stores 17 table-level monitoring records in the warehouse. This creates a historical record for investigating freshness and row-count changes.
+
+The monitoring layer complements dbt source freshness checks: Python monitoring covers all 17 configured ingestion tables, while dbt source freshness is configured for four selected raw tables.
+
+### Continuous Integration
+
+GitHub Actions provides automated validation through `.github/workflows/ci.yml`.
+
+The workflow defines three jobs:
+
+1. **Python Quality:** Runs Ruff lint checks and the pytest test suite.
+2. **dbt Quality:** Runs dbt models and data tests against a temporary PostgreSQL service.
+3. **Airflow DAG Validation:** Initializes Airflow, checks for DAG import errors, and validates task registration.
+
+The workflow is configured to run on pushes and pull requests targeting the repository's main branch.
+
+CI validation is designed to catch Python quality issues, dbt transformation failures, and Airflow DAG import errors before changes are merged.
+
 Reliability features include task retries, exponential backoff, a maximum active run limit, and DAG-run deadline monitoring.
 
 ### Target System
@@ -112,6 +219,10 @@ Neon PostgreSQL warehouse with four logical schemas:
 ```text
 multi-source-data-pipeline/
 │
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+│
 ├── airflow/
 │   ├── dags/
 │   │   ├── deadline_callbacks.py
@@ -119,71 +230,94 @@ multi-source-data-pipeline/
 │   │   ├── pipeline_dag.py
 │   │   └── retry_demo_dag.py
 │   └── BACKFILL.md
+│
+├── dbt/
+│   ├── models/
+│   │   ├── marts/
+│   │   │   ├── dim_customer.sql
+│   │   │   ├── fact_orders.sql
+│   │   │   ├── fact_subscription_events.sql
+│   │   │   └── schema.yml
+│   │   ├── staging/
+│   │   │   ├── stg_ecom_customers.sql
+│   │   │   ├── stg_ecom_orders.sql
+│   │   │   ├── stg_saas_accounts.sql
+│   │   │   └── stg_saas_subscription_events.sql
+│   │   └── sources.yml
+│   ├── tests/
+│   │   ├── assert_dim_customer_no_overlapping_versions.sql
+│   │   ├── assert_dim_customer_unique_current_record.sql
+│   │   ├── assert_dim_customer_validity.sql
+│   │   ├── assert_fact_orders_customer_relationship.sql
+│   │   ├── assert_fact_orders_grain.sql
+│   │   ├── assert_fact_subscription_events_customer_relationship.sql
+│   │   └── assert_fact_subscription_events_grain.sql
+│   └── dbt_project.yml
+│
 ├── scripts/
-│   ├── check_saas_invoice_loader.py
 │   ├── airflow_data_quality.py
 │   ├── airflow_documentation.py
-│   └── airflow_drain_transform_queue.py
+│   ├── airflow_drain_transform_queue.py
+│   └── check_saas_invoice_loader.py
+│
 ├── data/
 │   └── raw/
 │       └── MANIFEST.md
-├── docs/
-│   ├── architecture.md
-│   └── target_schema.sql
-├── warehouse/
-│   └── ddl/
-├── dbt/
-│   ├── models/
-│   │   ├── staging/
-│   │   └── marts/
-│   ├── tests/
-│   ├── snapshots/
-│   ├── macros/
-│   ├── seeds/
-│   ├── analyses/
-│   ├── dbt_project.yml
-│   └── sources.yml
+│
+├── findings/
+│   ├── 00_executive_summary.md
+│   ├── 02_ingestion.md
+│   ├── 03_reliability.md
+│   ├── 04_dbt_build.log
+│   └── 04_dbt_transformation.md
+│
 ├── src/
 │   ├── extract/
-│   ├── transform/
 │   │   ├── __init__.py
-│   │   ├── customers.py
-│   │   ├── facts.py
-│   │   ├── saas_facts.py
-│   │   ├── incremental.py
-│   │   └── consumer.py
+│   │   ├── ecom_extract.py
+│   │   └── saas_extract.py
 │   ├── ingest/
 │   │   ├── __init__.py
+│   │   ├── README.md
 │   │   ├── cdc.py
 │   │   ├── loaders.py
 │   │   ├── reconciliation.py
-│   │   ├── watermark.py
-│   │   └── README.md
+│   │   └── watermark.py
 │   ├── load/
+│   │   ├── __init__.py
+│   │   └── loaders.py
+│   ├── transform/
+│   │   ├── __init__.py
+│   │   ├── consumer.py
+│   │   ├── customers.py
+│   │   ├── facts.py
+│   │   ├── incremental.py
+│   │   └── saas_facts.py
+│   ├── __init__.py
+│   ├── config.py
 │   ├── db.py
-│   ├── monitoring.py
-│   └── main.py
+│   ├── main.py
+│   └── monitoring.py
+│
 ├── tests/
 │   ├── test_connections.py
-│   ├── test_loader.py
-│   ├── test_transformation_queue.py
 │   ├── test_incremental_consumer.py
 │   ├── test_incremental_customer_consumer.py
-│   ├── test_incremental_customer_scd2.py
 │   ├── test_incremental_customer_delete.py
+│   ├── test_incremental_customer_scd2.py
 │   ├── test_incremental_ecom_delete.py
+│   ├── test_incremental_entrypoint.py
 │   ├── test_incremental_fact_orders.py
 │   ├── test_incremental_saas_consumer.py
 │   ├── test_incremental_saas_delete.py
-│   └── test_incremental_entrypoint.py
-├── findings/
-│   ├── 03_reliability.md
-│   ├── 04_dbt_transformation.md
-│   └── 04_dbt_build.log
+│   ├── test_monitoring.py
+│   └── test_transformation_queue.py
+│
 ├── .env.example
 ├── .gitignore
-├── requirements.txt
 ├── airflow-requirements.txt
+├── requirements-dev.txt
+├── requirements.txt
 └── README.md
 ```
 
@@ -780,11 +914,26 @@ Raw-layer validation confirms source-to-target row-count equality. Mart-layer ch
 - Successful historical backfill execution and reconciliation.
 - Airflow setup, dependency, and backfill documentation.
 
+
+### M6: Monitoring, CI, and Portfolio Readiness
+
+- Freshness monitoring implemented for 17 source tables, with PASS, WARNING, FAIL, and MISSING classifications.
+- Source-to-target row-count validation integrated into Airflow data quality checks.
+- Historical monitoring snapshots persisted in `control.monitoring_snapshots`.
+- Row-count trend analysis implemented using historical snapshots.
+- Monitoring tests covering freshness thresholds, missing watermarks, and trend calculations.
+- GitHub Actions CI workflow defined for Python quality, dbt validation, and Airflow DAG validation.
+- Ruff checks passed across `src` and `tests`.
+- Pytest suite passed: 15 tests.
+- README updated with project overview, architecture, monitoring, and CI documentation.
+
 ### Remaining
 
-- Final repository-wide code and documentation review.
-- Final Git version control and remote synchronization.
-- End-to-end pipeline verification when appropriate.
+- Execute and verify the CI workflow through GitHub Actions.
+- Complete final repository-wide code and documentation review.
+- Prepare and deliver the 30-minute live defense (10-minute walkthrough and 20-minute Q&A).
+- Obtain reviewer sign-off.
+- Complete final Git version control and remote synchronization.
 
 ## 13. Findings and Documentation
 

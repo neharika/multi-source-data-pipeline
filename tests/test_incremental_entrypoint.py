@@ -18,14 +18,12 @@ def test_incremental_entrypoint():
     with patch(
         "src.main.run_incremental_ingestion",
         return_value=expected_ingestion
-    ) as mock_ingestion:
+    ) as mock_ingestion, patch(
+        "src.main.run_incremental_transformations",
+        return_value=expected_transformations
+    ) as mock_transformations:
 
-        with patch(
-            "src.main.run_incremental_transformations",
-            return_value=expected_transformations
-        ) as mock_transformations:
-
-            result = run_pipeline(mode="incremental")
+        result = run_pipeline(mode="incremental")
 
     # Verify both functions were called exactly once.
     mock_ingestion.assert_called_once_with()

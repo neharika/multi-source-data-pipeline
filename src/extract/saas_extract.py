@@ -2,7 +2,7 @@
 import pandas as pd
 from sqlalchemy import MetaData, Table, inspect, select
 
-from src.config import SAAS_TABLES, EXTRACTION_CHUNK_SIZE
+from src.config import EXTRACTION_CHUNK_SIZE, SAAS_TABLES
 from src.db import get_saas_engine
 
 

@@ -1,11 +1,11 @@
-from sqlalchemy import text
-from src.db import get_target_engine
-
 import hashlib
 import json
-
 from datetime import date, datetime
 from decimal import Decimal
+
+from sqlalchemy import text
+
+from src.db import get_target_engine
 
 
 def serialize_primary_key(row, key_columns):
